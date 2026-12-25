@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<title>Коллекция запросов</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пособие по безработице — проверка REST API</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -98,10 +99,13 @@
     box-shadow: 0 0 0 3px rgba(59,130,246,0.12);
   }
   textarea {
-    min-height: 80px;
+    min-height: 124px;
     font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px; resize: vertical;
+    font-size: 14px; resize: vertical;
   }
+  #hint { color: #374151; margin: 6px 0 0; font-size: 14px; line-height: 1.5; }
+  #summary { color: #065f46; margin: 0 0 10px; font-weight: 600; white-space: pre-line; }
+  #hint:empty, #summary:empty { display: none; }
 
   .row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
   .row > select { width: 110px; }
@@ -127,7 +131,7 @@
   pre {
     background: #f9fafb; border: 1px solid #e5e7eb; padding: 12px;
     border-radius: 6px; font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px; overflow-x: auto; margin: 0;
+    font-size: 14px; overflow-x: auto; margin: 0;
     white-space: pre-wrap; word-break: break-word; color: #111827;
   }
 
@@ -193,6 +197,17 @@
     white-space: pre-wrap; word-break: break-all;
     cursor: text;
   }
+  @media (max-width: 930px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 32vh 1fr; height: 100dvh; }
+    main, aside { min-width: 0; padding: 8px; }
+    .card { padding: 12px; }
+    .grid-2 { grid-template-columns: 1fr; }
+    #headers { min-height: 90px; }
+    .row, #history > div { flex-wrap: wrap; }
+    .row > input { order: 1; flex-basis: 100%; }
+    #history > div .url { min-width: 100%; }
+    .copy-wrap > textarea, .copy-wrap > pre { padding-right: 10px; }
+  }
 </style>
 </head>
 <body>
@@ -215,7 +230,7 @@
     </div>
   </div>
 
-  <div class="section open">
+  <div class="section">
     <header onclick="toggleSection(this)">
       <span>Пример: статистика</span><span class="arrow">▶</span>
     </header>
@@ -227,11 +242,13 @@
 
   <div class="section open">
     <header onclick="toggleSection(this)">
-      <span>Индивидуальное задание</span><span class="arrow">▶</span>
+      <span>Пособие по безработице</span><span class="arrow">▶</span>
     </header>
     <div class="items">
-      <button onclick="loadPreset('calc-ind')"><span class="method-tag post">POST</span>Расчёт по своему варианту</button>
-      <button onclick="loadPreset('works-hist-ind')"><span class="method-tag get">GET</span>История по своему варианту</button>
+      <button onclick="loadPreset('calc-ind')"><span class="method-tag post">POST</span>Прямой расчёт</button>
+      <button onclick="loadPreset('reverse')"><span class="method-tag post">POST</span>Подбор заработка</button>
+      <button onclick="loadPreset('missing')"><span class="method-tag post">POST</span>Ошибка ввода</button>
+      <button onclick="loadPreset('works-hist-ind')"><span class="method-tag get">GET</span>История расчётов</button>
     </div>
   </div>
 
@@ -285,16 +302,17 @@
         <label>Заголовки</label>
         <div class="copy-wrap">
           <button class="copy-btn" onclick="copyField('headers', this)">Копировать</button>
-          <textarea id="headers" readonly>Authorization: Bearer &lt;из токена&gt;
-Content-Type: application/json</textarea>
+          <textarea id="headers" readonly>Content-Type: application/json</textarea>
         </div>
       </div>
     </div>
+    <p id="hint"></p>
   </div>
 
   <div class="card">
     <h3>Ответ сервера</h3>
     <div id="status-box" style="margin-bottom:10px;"></div>
+    <p id="summary"></p>
     <div class="copy-wrap">
       <button class="copy-btn" onclick="copyField('response', this)">Копировать</button>
       <pre id="response">—</pre>
@@ -311,7 +329,7 @@ Content-Type: application/json</textarea>
 </main>
 
 <script>
-const BASE = "http://localhost:8080";
+const BASE = location.protocol === "file:" ? "http://127.0.0.1:8080" : location.origin;
 const API  = BASE + "/api/v1.1";
 
 let token = localStorage.getItem("token") || "";
@@ -325,11 +343,13 @@ function updateTokenUI() {
   const disp = document.getElementById("token-display");
   if (token) {
     bar.classList.add("ok");
-    disp.textContent = token.slice(0, 24) + "…";
+    disp.textContent = "получен";
   } else {
     bar.classList.remove("ok");
     disp.textContent = "не получен";
   }
+  document.getElementById("headers").value = "Content-Type: application/json" +
+    (token ? "\nAuthorization: Bearer <скрыто>" : "");
 }
 
 const PRESETS = {
@@ -351,13 +371,18 @@ const PRESETS = {
   "works-hist": { method: "GET", url: API + "/works/history?limit=10", body: "" },
   "calc-ind": {
     method: "POST", url: API + "/works/calc-individual",
-    body: JSON.stringify({
-      marketing_spend: 10000.0,
-      attributed_revenue: 25000.0,
-      agency_fee: 1500.0,
-      production_cost: 500.0,
-      period_days: 30
-    }, null, 2)
+    body: JSON.stringify({mode: 1, recognized: 1, weeks: 26, salary_rub: 10000}, null, 2),
+    hint: "При статусе безработного (recognized = 1) укажите число недель работы. С 26 недель нужен средний заработок в рублях. Выплаты в ответе указаны в копейках."
+  },
+  "reverse": {
+    method: "POST", url: API + "/works/calc-individual",
+    body: JSON.stringify({mode: 2, target_rub: 2000}, null, 2),
+    hint: "Укажите желаемую выплату за первый месяц в рублях. Сервер подберёт минимальный заработок в рублях и вернёт выплату в копейках."
+  },
+  "missing": {
+    method: "POST", url: API + "/works/calc-individual",
+    body: JSON.stringify({mode: 1, recognized: 1, weeks: 26}, null, 2),
+    hint: "При 26 неделях работы в запросе пропущено обязательное поле salary_rub. Ожидается ошибка 400."
   },
   "works-hist-ind": {
     method: "GET", url: API + "/works/history-individual?limit=10", body: ""
@@ -384,6 +409,8 @@ function loadPreset(name) {
   document.getElementById("method").value = p.method;
   document.getElementById("url").value    = p.url;
   document.getElementById("body").value   = p.body;
+  document.getElementById("hint").textContent = p.hint || "";
+  document.getElementById("summary").textContent = "";
   document.getElementById("response").textContent = "—";
   document.getElementById("status-box").innerHTML = "";
 
@@ -458,6 +485,8 @@ async function send() {
 
   const statusBox = document.getElementById("status-box");
   const respBox   = document.getElementById("response");
+  const summary = document.getElementById("summary");
+  summary.textContent = "";
   statusBox.innerHTML = '<span class="status warn">…</span>';
   respBox.textContent = "Ожидание…";
 
@@ -474,7 +503,19 @@ async function send() {
       `<span class="status ${cls}">${res.status} ${res.statusText}</span> ` +
       `<span style="font-size:12px;color:#6b7280;">${ms} мс</span>`;
 
-    try { respBox.textContent = JSON.stringify(JSON.parse(text), null, 2); }
+    try {
+      const data = JSON.parse(text);
+      respBox.textContent = JSON.stringify(data, null, 2);
+      if (res.ok && url.endsWith("/works/calc-individual")) {
+        summary.textContent = benefitResult(data);
+      }
+      if (res.ok && url.includes("/works/history-individual")) {
+        for (const item of data) {
+          const line = benefitResult(item.result);
+          if (line) summary.textContent += "№ " + item.id + " · " + line + "\n";
+        }
+      }
+    }
     catch { respBox.textContent = text; }
 
     if (url.endsWith("/auth/login") && res.ok) {
@@ -500,6 +541,20 @@ async function send() {
     respBox.textContent = String(e);
     addHistory(method, url, "ERR", buildCurl(method, url, body, token));
   }
+}
+
+function rubles(kopecks) {
+  return (kopecks / 100).toFixed(2).replace(".", ",") + " руб.";
+}
+
+function benefitResult(data) {
+  if (data.total_kop !== undefined) {
+    return "Итого за " + data.months + " мес. — " + rubles(data.total_kop);
+  }
+  if (data.first_kop !== undefined) {
+    return "Заработок — " + data.salary_rub + " руб. Выплата за первый месяц — " + rubles(data.first_kop);
+  }
+  return "";
 }
 
 function addHistory(method, url, status, curlCmd) {

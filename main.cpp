@@ -15,7 +15,8 @@
 #include <iostream>
 #include <exception>
 
-int main() {
+int main(int argc, char* argv[]) {
+    bool lan = argc == 2 && std::string(argv[1]) == "--lan";
     // ---- 1. Инициализация ----
     if (!load_sqlite_dll()) { std::cerr << "[FATAL] SQLite loader failed\n"; return 1; }
     if (!init_database())   { std::cerr << "[FATAL] Database init failed\n"; return 1; }
@@ -36,6 +37,7 @@ int main() {
 
     // ---- 5. Единый формат ошибок ----
     svr.set_error_handler([](const httplib::Request& req, httplib::Response& res) {
+        if (!res.body.empty()) return;
         JObj o;
         o.int_("status", res.status);
         o.str("error", "Request failed");
@@ -69,7 +71,10 @@ int main() {
         res.status = 204;
     });    
 
-    // ---- 8. Healthcheck ----
+    // ---- 8. Веб-страница и проверка состояния ----
+    svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
+        res.set_file_content("frontend/index.html", "text/html; charset=utf-8");
+    });
     svr.Get("/health", [](const httplib::Request&, httplib::Response& res) {
         JObj o;
         o.str("status", "ok");
@@ -88,8 +93,13 @@ int main() {
     std::cout << "  Healthcheck: http://localhost:8080/health"  << std::endl;
     std::cout << "=============================================" << std::endl;
 
-    svr.listen("0.0.0.0", 8080);
+    if (lan) std::cout << "LAN mode: use only on a trusted network." << std::endl;
+    bool started = svr.listen(lan ? "0.0.0.0" : "127.0.0.1", 8080);
 
     sqlite3_close(db);
+    if (!started) {
+        std::cerr << "Cannot listen on port 8080. Check if another server is running.\n";
+        return 1;
+    }
     return 0;
 }

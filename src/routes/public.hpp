@@ -18,11 +18,20 @@
 #include "../database.hpp"
 #include "../json.hpp"
 #include "../crypto.hpp"
+#include "../modules/individual/benefit_tests.hpp"
 #include "auth.hpp"
 
 namespace Public {
     using namespace std;
     using namespace httplib;
+
+    inline string test_summary(int total, int passed) {
+        JObj group;
+        group.int_("total_tests", total);
+        group.int_("passed", passed);
+        group.int_("failed", total - passed);
+        return group.str();
+    }
 
     inline void init_routes(Server& svr) {
 
@@ -68,7 +77,8 @@ namespace Public {
         // ─── 3. Логи (только admin/owner) ───────────────────────────────────
         svr.Get("/api/v1.1/admin/stats", [](const Request& req, Response& res) {
             string role, name;
-            if (!Auth::auth(req, role, name) || !Auth::admin(role)) {
+            if (!Auth::auth(req, role, name)) { res.status = 401; return; }
+            if (!Auth::admin(role)) {
                 res.status = 403;
                 return;
             }
@@ -103,44 +113,54 @@ namespace Public {
             string h = hash_password("test");
 
             vector<pair<string,bool>> tests = {
-                {"DB handle active",             db != nullptr},
-                {"Users table accessible",       !db_row("SELECT 1 FROM users LIMIT 1;").empty()},
-                {"Logs table accessible",        !db_row("SELECT 1 FROM logs LIMIT 1;").empty()},
-                {"Log write works",              (write_log("INFO","test"), true)},
-                {"Hash not empty",               !h.empty()},
-                {"Verify accepts valid",         verify_password("test", h)},
-                {"Verify rejects invalid",       !verify_password("wrong", h)},
-                {"Hash uses unique salt",        hash_password("x") != hash_password("x")},
-                {"Token unique",                 make_token() != make_token()},
-                {"Token prefix TK",              make_token().rfind("TK",0) == 0},
-                {"Math: count",                  v.size() == 3},
-                {"Math: mean",                   fabs(mean - 25.0) < 1e-9},
-                {"Math: median",                 fabs(v[1] - 25.0) < 1e-9},
-                {"Math: mode",                   maxf > 1 && mode == 7.0},
-                {"Math: variance defined",       v.size() > 0},
-                {"Math: stddev",                 fabs(sqrt(144.0) - 12.0) < 1e-9},
-                {"Auth: role admin/owner",       Auth::admin(role)},
-                {"Auth: user non-empty",         !name.empty()},
-                {"Config: TTL > 0",              TOKEN_TTL_SECONDS > 0},
-                {"Config: MAX_HISTORY > 0",      MAX_HISTORY_LIMIT > 0},
+                {"База данных открыта", db != nullptr},
+                {"Доступ к таблице users", !db_row("SELECT 1 FROM users LIMIT 1;").empty()},
+                {"Доступ к таблице logs", !db_row("SELECT 1 FROM logs LIMIT 1;").empty()},
+                {"Вызов записи в журнал", (write_log("INFO","test"), true)},
+                {"Хеш непустой", !h.empty()},
+                {"Верный пароль принят", verify_password("test", h)},
+                {"Неверный пароль отклонён", !verify_password("wrong", h)},
+                {"Разная соль паролей", hash_password("x") != hash_password("x")},
+                {"Токены различаются", make_token() != make_token()},
+                {"Префикс токена TK", make_token().rfind("TK",0) == 0},
+                {"Количество элементов", v.size() == 3},
+                {"Среднее", fabs(mean - 25.0) < 1e-9},
+                {"Медиана", fabs(v[1] - 25.0) < 1e-9},
+                {"Мода", maxf > 1 && mode == 7.0},
+                {"Есть данные для дисперсии", v.size() > 0},
+                {"Квадратный корень из дисперсии", fabs(sqrt(144.0) - 12.0) < 1e-9},
+                {"Права администратора", Auth::admin(role)},
+                {"Имя пользователя задано", !name.empty()},
+                {"Срок действия токена положительный", TOKEN_TTL_SECONDS > 0},
+                {"Лимит истории положительный", MAX_HISTORY_LIMIT > 0},
             };
 
+            int server_count = static_cast<int>(tests.size());
+            BenefitTests::add(tests);
+            int total = static_cast<int>(tests.size());
             int passed = 0;
+            int server_passed = 0;
             JArr cases;
-            for (size_t i = 0; i < tests.size(); ++i) {
-                if (tests[i].second) passed++;
+            for (int i = 0; i < total; ++i) {
+                if (tests[i].second) {
+                    passed++;
+                    if (i < server_count) server_passed++;
+                }
                 JObj o;
-                o.int_("tc_id", (long long)(i + 1));
+                o.int_("tc_id", i + 1);
+                o.str("group", i < server_count ? "server" : "benefit");
                 o.str("name", tests[i].first);
                 o.str("status", tests[i].second ? "PASSED" : "FAILED");
                 cases.add(o.str());
             }
 
             JObj rep;
-            rep.str("status", passed == 20 ? "success" : "failed");
-            rep.int_("total_tests", 20);
+            rep.str("status", passed == total ? "success" : "failed");
+            rep.int_("total_tests", total);
             rep.int_("passed", passed);
-            rep.int_("failed", 20 - passed);
+            rep.int_("failed", total - passed);
+            rep.raw("server", test_summary(server_count, server_passed));
+            rep.raw("benefit", test_summary(total - server_count, passed - server_passed));
             rep.raw("test_cases", cases.str());
             res.set_content(rep.str(), "application/json");
         });
